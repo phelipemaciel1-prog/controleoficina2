@@ -1,0 +1,74 @@
+name: Gerar EXE Windows
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-exe:
+    runs-on: windows-latest
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Instalar dependências e compilar o sistema
+        shell: bash
+        run: |
+          npm install --legacy-peer-deps
+          npx vite build --base=./
+
+      - name: Configurar Electron
+        shell: bash
+        run: |
+          npm install --save-dev electron electron-builder --legacy-peer-deps
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            pkg.main = "electron-main.cjs";
+            pkg.build = {
+              appId: "com.controle.oficina",
+              productName: "Controle Oficina",
+              directories: { output: "release" },
+              win: {
+                target: ["nsis", "portable"]
+              },
+              nsis: {
+                oneClick: false,
+                allowToChangeInstallationDirectory: true,
+                createDesktopShortcut: true,
+                createStartMenuShortcut: true
+              },
+              files: ["dist/**/*", "electron-main.cjs", "package.json"]
+            };
+            if (fs.existsSync("public/pwa-512x512.png")) {
+              pkg.build.win.icon = "public/pwa-512x512.png";
+            }
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2));
+
+            if (!fs.existsSync("electron-main.cjs")) {
+              const lines = [
+                "const { app, BrowserWindow } = require(\"electron\");",
+                "const path = require(\"path\");",
+                "app.whenReady().then(() => {",
+                "  const win = new BrowserWindow({ width: 1360, height: 860, autoHideMenuBar: true });",
+                "  win.loadFile(path.join(__dirname, \"dist/index.html\"));",
+                "});",
+                "app.on(\"window-all-closed\", () => { if (process.platform !== \"darwin\") app.quit(); });"
+              ];
+              fs.writeFileSync("electron-main.cjs", lines.join("\n"));
+            }
+          '
+
+      - name: Gerar Instalador e Executável (.exe)
+        shell: bash
+        run: npx electron-builder --win nsis portable --publish never
+
+      - name: Salvar EXE para download
+        uses: actions/upload-artifact@v4
+        with:
+          name: Controle-Oficina-Windows-EXE
+          path: release/*.exe
